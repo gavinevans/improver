@@ -393,14 +393,14 @@ class QuantileMapping(PostProcessingPlugin):
         )
 
     def _finalise_output_cube(
-        self, corrected_values_flat: np.ndarray, forecast_cube: Cube, output_cube: Cube
+        self, corrected_values_flat: np.ndarray, reference_cube: Cube, output_cube: Cube
     ) -> None:
         """Make final adjustments to output cube metadata and data type.
         Args:
             corrected_values_flat:
                 1D array of corrected values to reshape and insert into output cube.
-            forecast_cube:
-                The original forecast cube, used to determine the shape and for
+            reference_cube:
+                The reference cube, used to determine the shape and for
                 preservation threshold.
             output_cube:
                 The cube to finalize.
@@ -411,10 +411,10 @@ class QuantileMapping(PostProcessingPlugin):
         if corrected_values_flat.dtype != np.float32:
             corrected_values_flat = corrected_values_flat.astype(np.float32)
 
-        output_cube.data = np.reshape(corrected_values_flat, forecast_cube.shape)
+        output_cube.data = np.reshape(corrected_values_flat, reference_cube.shape)
 
         # Preserve low values if threshold is set, modifying in-place
-        self._apply_preservation_threshold(output_cube, forecast_cube)
+        self._apply_preservation_threshold(output_cube, reference_cube)
 
     def process(
         self,
@@ -468,6 +468,8 @@ class QuantileMapping(PostProcessingPlugin):
             reference_cube_same_units, forecast_cube
         )
 
-        self._finalise_output_cube(corrected_values_flat, forecast_cube, output_cube)
+        self._finalise_output_cube(
+            corrected_values_flat, reference_cube_same_units, output_cube
+        )
 
         return output_cube
