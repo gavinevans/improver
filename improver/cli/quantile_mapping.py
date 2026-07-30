@@ -14,6 +14,7 @@ def process(
     *cubes: cli.inputcube,
     reference_attribute: str,
     preservation_threshold: float = None,
+    occurrence_threshold: float = None,
     method: str = "step",
 ):
     """Adjust forecast values to match the statistical distribution of reference
@@ -36,9 +37,21 @@ def process(
             which must be present on cubes to identify them as reference data.
             The remaining cubes will be treated as forecast data.
         preservation_threshold:
-            Optional threshold value below which (exclusive) the forecast values
-            are not adjusted. Useful for variables like precipitation where you
-            may want to preserve small/zero values.
+            Optional threshold value below which (exclusive) the reference values
+            are preserved in the output. This applies the threshold test to the
+            reference cube (not the forecast cube), which is useful for variables
+            like precipitation where you want to avoid converting originally
+            zero/small reference values into non-zero values and artificially
+            increasing the non-zero area.
+        occurrence_threshold:
+            Optional threshold that enables wet-fraction occurrence correction
+            before quantile mapping. When supplied, the proportion of "wet"
+            forecast pixels (values strictly above this threshold) is matched to
+            the wet fraction of the reference field by setting the
+            lowest-intensity surplus wet forecast pixels to zero. Quantile
+            mapping is then applied only to the remaining wet forecast pixels
+            against the wet reference values. Useful for precipitation fields
+            where the forecast contains more wet pixels than the reference.
         method:
             Choose from two methods of converting forecast values into quantiles
             before mapping them onto the reference distribution: 'step' and
@@ -79,7 +92,9 @@ def process(
         cubes, reference_attribute
     )
     plugin = QuantileMapping(
-        preservation_threshold=preservation_threshold, method=method
+        preservation_threshold=preservation_threshold,
+        occurrence_threshold=occurrence_threshold,
+        method=method,
     )
     return plugin.process(
         reference_cube,
