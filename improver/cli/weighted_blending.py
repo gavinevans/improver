@@ -32,6 +32,10 @@ def process(
     Check for inconsistent arguments, then calculate a weighted blend
     of input cube data using the options specified.
 
+    Inputs with source "Nowcaster" are identified as model "nc_ens".
+    When the only other input is deterministic, repeat its field over
+    the nowcast ensemble's realization dimension.
+
     Args:
         cubes (iris.cube.CubeList):
             Cubelist of cubes to be blended.
@@ -109,6 +113,8 @@ def process(
         RuntimeError:
             If calc_method is dict and weights_dict is None.
     """
+    from iris.util import new_axis
+
     from improver.blending.calculate_weights_and_blend import WeightAndBlend
 
     # make the data nonlazy
@@ -127,6 +133,37 @@ def process(
     if record_run_attr is not None and model_id_attr is None:
         raise RuntimeError("model_id_attr must be specified for blend model recording")
 
+    model_config = "mosg__model_configuration"
+    blend_cubes = list(cubes)
+    for index, cube in enumerate(blend_cubes):
+        if cube.attributes.get("source") == "Nowcaster":
+            blend_cubes[index] = cube.copy()
+            blend_cubes[index].attributes[model_config] = "nc_ens"
+
+    nowcast_indices = [
+        index
+        for index, cube in enumerate(blend_cubes)
+        if cube.attributes.get(model_config) == "nc_ens"
+    ]
+    if len(blend_cubes) == 2 and len(nowcast_indices) == 1:
+        (nowcast_index,) = nowcast_indices
+        nowcast = blend_cubes[nowcast_index]
+        forecast = blend_cubes[1 - nowcast_index]
+        realization_coords = nowcast.coords("realization", dim_coords=True)
+        if realization_coords and not any(
+            forecast.coord_dims(coord) for coord in forecast.coords("realization")
+        ):
+            realization = realization_coords[0]
+            expanded = new_axis(forecast)[[0] * len(realization.points)]
+            if expanded.coords("realization"):
+                expanded.remove_coord("realization")
+            expanded.add_dim_coord(realization.copy(), 0)
+            (axis,) = nowcast.coord_dims(realization)
+            order = list(range(1, expanded.ndim))
+            order.insert(axis, 0)
+            expanded.transpose(order)
+            blend_cubes[1 - nowcast_index] = expanded
+
     plugin = WeightAndBlend(
         coordinate,
         weighting_method,
@@ -138,7 +175,7 @@ def process(
     )
 
     return plugin(
-        cubes,
+        blend_cubes,
         cycletime=cycletime,
         model_id_attr=model_id_attr,
         record_run_attr=record_run_attr,
