@@ -32,7 +32,10 @@ def process(
     Check for inconsistent arguments, then calculate a weighted blend
     of input cube data using the options specified.
 
-    Inputs with source "Nowcaster" are identified as model "nc_ens".
+    Inputs with source "Nowcaster" are identified as model "nc_ens". For a
+    two-model nowcast ensemble blend, ensemble members are paired in input
+    order and the ensembles must have the same size. A deterministic forecast
+    is instead replicated across the nowcast members.
     When the only other input is deterministic, repeat its field over
     the nowcast ensemble's realization dimension.
 
@@ -142,6 +145,7 @@ def process(
             blend_cubes[index] = cube.copy()
             blend_cubes[index].attributes[model_config] = "nc_ens"
 
+    # Only align realizations for a two-input blend with exactly one nowcast.
     nowcast_indices = [
         index
         for index, cube in enumerate(blend_cubes)
@@ -152,11 +156,34 @@ def process(
         nowcast = blend_cubes[nowcast_index]
         forecast = blend_cubes[1 - nowcast_index]
         realization_coords = nowcast.coords("realization", dim_coords=True)
-        if realization_coords and not any(
+        forecast_realizations = forecast.coords("realization", dim_coords=True)
+        if realization_coords and forecast_realizations:
+            # Pair members by position, not by their original realization IDs.
+            realization = realization_coords[0]
+            forecast_realization = forecast_realizations[0]
+            if len(forecast_realization.points) != len(realization.points):
+                raise ValueError(
+                    "Positional nowcast blending requires equal ensemble sizes: "
+                    f"nowcast has {len(realization.points)} members, "
+                    f"forecast has {len(forecast_realization.points)}."
+                )
+            (axis,) = forecast.coord_dims(forecast_realization)
+            (nowcast_axis,) = nowcast.coord_dims(realization)
+            forecast = forecast.copy()
+            forecast.remove_coord(forecast_realization)
+            forecast.add_dim_coord(realization.copy(), axis)
+            # Match the nowcast's realization axis so the cubes can be merged.
+            order = list(range(forecast.ndim))
+            order.insert(nowcast_axis, order.pop(axis))
+            forecast.transpose(order)
+            blend_cubes[1 - nowcast_index] = forecast
+        elif realization_coords and not any(
             forecast.coord_dims(coord) for coord in forecast.coords("realization")
         ):
+            # Repeat the same forecast field for each nowcast member.
             realization = realization_coords[0]
             expanded = new_axis(forecast)[[0] * len(realization.points)]
+            # A scalar realization label does not represent an ensemble axis.
             if expanded.coords("realization"):
                 expanded.remove_coord("realization")
             expanded.add_dim_coord(realization.copy(), 0)
